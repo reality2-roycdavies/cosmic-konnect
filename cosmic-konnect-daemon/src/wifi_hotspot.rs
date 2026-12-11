@@ -46,9 +46,9 @@ pub struct HotspotInfo {
 
 /// Start a WiFi hotspot using nmcli.
 ///
-/// Tries to find a disconnected WiFi interface first (to avoid disrupting the
-/// primary connection). Falls back to the primary WiFi interface if no
-/// disconnected one is available.
+/// Only a WiFi interface that is not in use is turned into a hotspot. An
+/// interface that is connected to a network is never taken over: doing so
+/// knocked the machine off its network every time the daemon started.
 pub fn start_hotspot(config: &HotspotConfig) -> Result<HotspotInfo, String> {
     // Check if hotspot is already active
     let status = Command::new("nmcli")
@@ -113,8 +113,7 @@ pub fn stop_hotspot() {
     info!("WiFi hotspot stopped");
 }
 
-/// Find a suitable WiFi interface for the hotspot.
-/// Prefers a disconnected interface to avoid disrupting the primary connection.
+/// Find a WiFi interface that is free to become the hotspot.
 fn find_wifi_interface() -> Result<String, String> {
     let output = Command::new("nmcli")
         .args(["device", "status"])
@@ -122,24 +121,15 @@ fn find_wifi_interface() -> Result<String, String> {
         .map_err(|e| format!("Failed to list devices: {}", e))?;
 
     let iface_output = String::from_utf8_lossy(&output.stdout);
-    let mut disconnected_wifi: Option<String> = None;
-    let mut primary_wifi: Option<String> = None;
-
-    for line in iface_output.lines().skip(1) {
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        if parts.len() >= 3 && parts[1] == "wifi" {
-            let iface = parts[0].to_string();
-            if parts[2] == "disconnected" {
-                disconnected_wifi = Some(iface);
-                break;
-            } else if primary_wifi.is_none() {
-                primary_wifi = Some(iface);
-            }
-        }
-    }
-
-    disconnected_wifi.or(primary_wifi)
-        .ok_or_else(|| "No WiFi interface available for hotspot".to_string())
+    iface_output
+        .lines()
+        .skip(1)
+        .find_map(|line| {
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            (parts.len() >= 3 && parts[1] == "wifi" && parts[2] == "disconnected")
+                .then(|| parts[0].to_string())
+        })
+        .ok_or_else(|| "no unused WiFi interface (the connected one is left alone)".to_string())
 }
 
 /// Find which interface is running the hotspot.
