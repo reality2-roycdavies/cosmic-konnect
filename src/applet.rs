@@ -36,7 +36,7 @@ pub enum Message {
     RequestPairing(String),
     OpenSettings,
     PopupClosed(Id),
-    Surface(cosmic::surface::Action),
+    Surface(cosmic::surface::Action<Message>),
 }
 
 pub struct KonnectApplet {
@@ -162,9 +162,7 @@ impl cosmic::Application for KonnectApplet {
             }
 
             Message::Surface(action) => {
-                return cosmic::task::message(cosmic::Action::Cosmic(
-                    cosmic::app::Action::Surface(action),
-                ));
+                return cosmic::task::message(cosmic::Action::Surface(action));
             }
 
             Message::PingDevice(device_id) => {

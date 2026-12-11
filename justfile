@@ -42,8 +42,9 @@ install-local:
     set -e
 
     echo "Stopping any running instances..."
-    pkill -x "{{name}}" 2>/dev/null || true
-    pkill -x "{{daemon}}" 2>/dev/null || true
+    # pkill -x compares against the kernel's process name, which is cut to 15 characters
+    pkill -x "$(printf '%.15s' '{{name}}')" 2>/dev/null || true
+    pkill -x "$(printf '%.15s' '{{daemon}}')" 2>/dev/null || true
     sleep 1
 
     # Install binaries
@@ -51,6 +52,10 @@ install-local:
     rm -f ~/.local/bin/{{name}}
     rm -f ~/.local/bin/{{daemon}}
     cp target/release/{{name}} ~/.local/bin/
+
+    # The panel restarts a stopped applet at once, possibly before the new
+    # binary was in place, so stop it again now that it is.
+    pkill -x "$(printf '%.15s' '{{name}}')" 2>/dev/null || true
     cp cosmic-konnect-daemon/target/release/{{daemon}} ~/.local/bin/
 
     # Install desktop entry
@@ -90,7 +95,7 @@ uninstall-local:
     echo "Stopping services..."
     systemctl --user stop cosmic-konnect 2>/dev/null || true
     systemctl --user disable cosmic-konnect 2>/dev/null || true
-    pkill -x "{{name}}" 2>/dev/null || true
+    pkill -x "$(printf '%.15s' '{{name}}')" 2>/dev/null || true
 
     rm -f ~/.local/bin/{{name}}
     rm -f ~/.local/bin/{{daemon}}
