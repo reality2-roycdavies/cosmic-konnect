@@ -14,6 +14,8 @@ enum KonnectCommand {
     PingDevice(String),
     FindDevice(String),
     RequestPairing(String),
+    AcceptPairing(String),
+    RejectPairing(String),
 }
 
 #[derive(Debug)]
@@ -26,6 +28,8 @@ enum KonnectEvent {
 struct KonnectStatus {
     devices: Vec<DaemonDevice>,
     has_connected: bool,
+    /// Pairing requests waiting for an answer: (device id, name)
+    pending_pairings: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone)]
@@ -34,6 +38,8 @@ pub enum Message {
     PingDevice(String),
     FindDevice(String),
     RequestPairing(String),
+    AcceptPairing(String),
+    RejectPairing(String),
     OpenSettings,
     PopupClosed(Id),
     Surface(cosmic::surface::Action<Message>),
@@ -43,6 +49,7 @@ pub struct KonnectApplet {
     core: Core,
     popup: Option<Id>,
     devices: Vec<DaemonDevice>,
+    pending_pairings: Vec<(String, String)>,
     has_connected: bool,
     daemon_available: bool,
     status_message: String,
@@ -97,6 +104,7 @@ impl cosmic::Application for KonnectApplet {
             core,
             popup: None,
             devices,
+            pending_pairings: Vec::new(),
             has_connected,
             daemon_available,
             status_message: if daemon_available {
@@ -124,6 +132,7 @@ impl cosmic::Application for KonnectApplet {
                         KonnectEvent::StatusUpdate(result) => match result {
                             Ok(status) => {
                                 self.devices = status.devices;
+                                self.pending_pairings = status.pending_pairings;
                                 self.has_connected = status.has_connected;
                                 self.daemon_available = true;
                                 if self.status_hold_ticks > 0 {
@@ -140,6 +149,7 @@ impl cosmic::Application for KonnectApplet {
                             }
                             Err(_) => {
                                 self.daemon_available = false;
+                                self.pending_pairings.clear();
                                 if self.status_hold_ticks > 0 {
                                     self.status_hold_ticks -= 1;
                                 } else {
@@ -180,6 +190,20 @@ impl cosmic::Application for KonnectApplet {
             Message::RequestPairing(device_id) => {
                 let _ = self.cmd_tx.send(KonnectCommand::RequestPairing(device_id));
                 self.status_message = "Pairing requested...".to_string();
+                self.status_hold_ticks = 3;
+            }
+
+            Message::AcceptPairing(device_id) => {
+                self.pending_pairings.retain(|(id, _)| *id != device_id);
+                let _ = self.cmd_tx.send(KonnectCommand::AcceptPairing(device_id));
+                self.status_message = "Accepting pairing...".to_string();
+                self.status_hold_ticks = 3;
+            }
+
+            Message::RejectPairing(device_id) => {
+                self.pending_pairings.retain(|(id, _)| *id != device_id);
+                let _ = self.cmd_tx.send(KonnectCommand::RejectPairing(device_id));
+                self.status_message = "Pairing rejected".to_string();
                 self.status_hold_ticks = 3;
             }
 
@@ -349,12 +373,39 @@ impl KonnectApplet {
             .spacing(8)
             .align_y(Alignment::Center);
 
+        // Pairing requests from other devices, waiting for an answer
+        let mut requests_col = Column::new().spacing(8);
+        for (device_id, name) in &self.pending_pairings {
+            requests_col = requests_col.push(
+                Column::new()
+                    .spacing(4)
+                    .push(text::body(format!("{name} wants to pair")))
+                    .push(
+                        Row::new()
+                            .spacing(8)
+                            .align_y(Alignment::Center)
+                            .push(
+                                widget::button::suggested("Accept")
+                                    .on_press(Message::AcceptPairing(device_id.clone())),
+                            )
+                            .push(
+                                widget::button::destructive("Reject")
+                                    .on_press(Message::RejectPairing(device_id.clone())),
+                            ),
+                    ),
+            );
+        }
+
         // Assemble
-        Column::new()
+        let mut content = Column::new()
             .push(title_row)
             .push(divider())
             .push(info_col)
-            .push(divider())
+            .push(divider());
+        if !self.pending_pairings.is_empty() {
+            content = content.push(requests_col).push(divider());
+        }
+        content
             .push(devices_col)
             .push(divider())
             .push(actions_row)
@@ -450,6 +501,19 @@ async fn run_background(
                             Err(e) => Err(format!("Pairing error: {e}")),
                         }
                     }
+                    KonnectCommand::AcceptPairing(id) => {
+                        match client.accept_pairing(&id).await {
+                            Ok(true) => Ok("Pairing accepted".to_string()),
+                            Ok(false) => Ok("Pairing failed: the device is no longer connected".to_string()),
+                            Err(e) => Err(format!("Pairing error: {e}")),
+                        }
+                    }
+                    KonnectCommand::RejectPairing(id) => {
+                        match client.reject_pairing(&id).await {
+                            Ok(_) => Ok("Pairing rejected".to_string()),
+                            Err(e) => Err(format!("Pairing error: {e}")),
+                        }
+                    }
                 }
             }
             .await;
@@ -467,9 +531,12 @@ async fn run_background(
             client.connect().await.map_err(|e| format!("{e}"))?;
             let devices = client.list_devices().await.map_err(|e| format!("{e}"))?;
             let has_connected = devices.iter().any(|d| d.state == "connected");
+            // A daemon older than this applet has no such method: no requests.
+            let pending_pairings = client.list_pending_pairings().await.unwrap_or_default();
             Ok(KonnectStatus {
                 devices,
                 has_connected,
+                pending_pairings,
             })
         }
         .await;

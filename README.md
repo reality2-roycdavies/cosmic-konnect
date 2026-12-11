@@ -89,6 +89,7 @@ The applet shows a connectivity icon in the panel. Click it to see:
 - Connection status
 - Discovered and connected devices
 - Per-device actions (Pair, Ring, Ping)
+- Accept or reject pairing requests from other devices
 - Quick access to Settings
 
 ### Other Modes
@@ -120,7 +121,9 @@ Settings are accessible via:
 2. Install and open the [Android companion app](https://github.com/reality2-roycdavies/cosmic-konnect-android)
 3. Both devices should discover each other automatically on the same network
 4. Tap the device in the Android app to connect
-5. Accept the pairing request on both devices
+5. Click **Pair** next to the device in the applet, or start pairing from the phone and click **Accept** in the applet (a notification tells you a request is waiting)
+
+> **Security note (alpha):** clipboard sync currently works with any device that connects, paired or not, and is not encrypted until a pairing exchange has happened on that connection. Use it only on networks you trust.
 
 ### Sharing Clipboard
 

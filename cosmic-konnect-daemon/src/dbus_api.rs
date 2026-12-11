@@ -225,15 +225,24 @@ impl CosmicKonnectApi {
         self.connection_manager.request_pairing(&device_id).await.is_ok()
     }
 
+    /// Pairing requests from other devices waiting for an answer.
+    /// Returns array of (device_id, name)
+    async fn list_pending_pairings(&self) -> Vec<(String, String)> {
+        let state = self.state.read().await;
+        state.device_manager.pending_pairings().await
+    }
+
     /// Accept a pending pairing request
     async fn accept_pairing(&self, device_id: String) -> bool {
         debug!("D-Bus: Accept pairing for {}", device_id);
+        self.state.read().await.device_manager.pairing_resolved(&device_id).await;
         self.connection_manager.accept_pairing(&device_id).await.is_ok()
     }
 
     /// Reject a pending pairing request
     async fn reject_pairing(&self, device_id: String) -> bool {
         debug!("D-Bus: Reject pairing for {}", device_id);
+        self.state.read().await.device_manager.pairing_resolved(&device_id).await;
         self.connection_manager.reject_pairing(&device_id).await.is_ok()
     }
 

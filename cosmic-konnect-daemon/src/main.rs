@@ -116,11 +116,12 @@ async fn main() -> Result<(), DaemonError> {
     let event_state = state.clone();
     let event_dbus = dbus_connection.clone();
     let mut event_rx = connection_manager.subscribe();
+    let event_cm = connection_manager.clone();
     let event_handle = tokio::spawn(async move {
         loop {
             match event_rx.recv().await {
                 Ok(event) => {
-                    handle_connection_event(event, &event_state, &event_dbus).await;
+                    handle_connection_event(event, &event_state, &event_dbus, &event_cm).await;
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
                     warn!("Event handler lagged, missed {} events", n);
@@ -185,6 +186,7 @@ async fn handle_connection_event(
     event: ConnectionEvent,
     state: &Arc<RwLock<AppState>>,
     dbus_conn: &zbus::Connection,
+    connection_manager: &ConnectionManager,
 ) {
     let state_guard = state.read().await;
 
@@ -215,16 +217,43 @@ async fn handle_connection_event(
 
         ConnectionEvent::PairingRequested { device_id, device_name, verification_code } => {
             info!("Pairing requested from {} ({}), code: {}", device_name, device_id, verification_code);
+            // Keep the request until it is answered, so the applet can show it
+            // whenever it is opened, and tell the user it is waiting.
+            if state_guard.device_manager.pairing_requested(&device_id, &device_name).await {
+                notify_pairing_request(dbus_conn, &device_name).await;
+            }
             DbusSignals::pairing_requested(dbus_conn, &device_id, &device_name, &verification_code).await;
         }
 
         ConnectionEvent::Paired { device_id, device_name } => {
             info!("Paired with {} ({})", device_name, device_id);
+            state_guard.device_manager.pairing_resolved(&device_id).await;
+
+            // Record the pairing on the device and keep it across restarts.
+            // Without this the device stayed "Not paired" in the list.
+            let key = connection_manager
+                .get_paired_devices()
+                .await
+                .into_iter()
+                .find(|p| p.device_id == device_id)
+                .map(|p| p.pairing_key);
+            if let Some(key) = key {
+                state_guard.device_manager.device_paired(&device_id, key).await;
+                match state_guard.config.data_dir() {
+                    Ok(dir) => {
+                        if let Err(e) = state_guard.device_manager.save_paired_devices(&dir).await {
+                            warn!("Failed to save paired devices: {}", e);
+                        }
+                    }
+                    Err(e) => warn!("No data directory for paired devices: {}", e),
+                }
+            }
             DbusSignals::device_paired(dbus_conn, &device_id, &device_name).await;
         }
 
         ConnectionEvent::PairingRejected { device_id, reason } => {
             warn!("Pairing rejected by {}: {}", device_id, reason);
+            state_guard.device_manager.pairing_resolved(&device_id).await;
         }
 
         ConnectionEvent::MessageReceived { device_id, message } => {
@@ -234,8 +263,40 @@ async fn handle_connection_event(
         ConnectionEvent::Disconnected { device_id, reason } => {
             info!("Device disconnected: {} (reason: {:?})", device_id, reason);
             state_guard.device_manager.device_disconnected(&device_id).await;
+            // A request cannot be answered once its connection is gone.
+            state_guard.device_manager.pairing_resolved(&device_id).await;
             DbusSignals::device_disconnected(dbus_conn, &device_id).await;
         }
+    }
+}
+
+/// Show a desktop notification that a device is asking to pair.
+async fn notify_pairing_request(dbus_conn: &zbus::Connection, device_name: &str) {
+    let body = format!(
+        "{device_name} wants to pair. Open the Cosmic Konnect applet to accept or reject."
+    );
+    let hints: std::collections::HashMap<&str, zbus::zvariant::Value<'_>> =
+        std::collections::HashMap::new();
+    let result = dbus_conn
+        .call_method(
+            Some("org.freedesktop.Notifications"),
+            "/org/freedesktop/Notifications",
+            Some("org.freedesktop.Notifications"),
+            "Notify",
+            &(
+                "Cosmic Konnect",
+                0u32,
+                "io.github.reality2_roycdavies.cosmic-konnect",
+                "Pairing request",
+                body.as_str(),
+                Vec::<&str>::new(),
+                hints,
+                -1i32,
+            ),
+        )
+        .await;
+    if let Err(e) = result {
+        warn!("Could not show pairing notification: {}", e);
     }
 }
 

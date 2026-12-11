@@ -110,6 +110,9 @@ impl Device {
 pub struct DeviceManager {
     /// All known devices by ID
     devices: Arc<RwLock<HashMap<String, Device>>>,
+    /// Pairing requests received from other devices that the user has not
+    /// answered yet: device id -> device name.
+    pending_pairings: Arc<RwLock<HashMap<String, String>>>,
 }
 
 impl DeviceManager {
@@ -117,7 +120,33 @@ impl DeviceManager {
     pub fn new() -> Self {
         Self {
             devices: Arc::new(RwLock::new(HashMap::new())),
+            pending_pairings: Arc::new(RwLock::new(HashMap::new())),
         }
+    }
+
+    /// Remember a pairing request until it is answered. Returns false when
+    /// the same request was already waiting.
+    pub async fn pairing_requested(&self, device_id: &str, name: &str) -> bool {
+        self.pending_pairings
+            .write()
+            .await
+            .insert(device_id.to_string(), name.to_string())
+            .is_none()
+    }
+
+    /// Forget a pairing request (answered, withdrawn or the device left).
+    pub async fn pairing_resolved(&self, device_id: &str) {
+        self.pending_pairings.write().await.remove(device_id);
+    }
+
+    /// Pairing requests waiting for an answer, as (device id, name).
+    pub async fn pending_pairings(&self) -> Vec<(String, String)> {
+        self.pending_pairings
+            .read()
+            .await
+            .iter()
+            .map(|(id, name)| (id.clone(), name.clone()))
+            .collect()
     }
 
     /// Get a clone of the devices map for sharing

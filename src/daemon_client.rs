@@ -100,6 +100,9 @@ trait CosmicKonnect {
     /// Request pairing with a device
     fn request_pairing(&self, device_id: &str) -> zbus::Result<bool>;
 
+    /// Pairing requests from other devices waiting for an answer
+    fn list_pending_pairings(&self) -> zbus::Result<Vec<(String, String)>>;
+
     /// Accept a pending pairing request
     fn accept_pairing(&self, device_id: &str) -> zbus::Result<bool>;
 
@@ -357,6 +360,25 @@ impl DaemonClient {
     pub async fn broadcast_clipboard(&self, content: &str) -> Result<u32, DaemonClientError> {
         let proxy = self.proxy().await?;
         Ok(proxy.broadcast_clipboard(content).await?)
+    }
+
+    /// Pairing requests from other devices waiting for an answer, as
+    /// (device id, name).
+    pub async fn list_pending_pairings(&self) -> Result<Vec<(String, String)>, DaemonClientError> {
+        let proxy = self.proxy().await?;
+        Ok(proxy.list_pending_pairings().await?)
+    }
+
+    /// Accept a pairing request from another device
+    pub async fn accept_pairing(&self, device_id: &str) -> Result<bool, DaemonClientError> {
+        let proxy = self.proxy().await?;
+        Ok(proxy.accept_pairing(device_id).await?)
+    }
+
+    /// Reject a pairing request from another device
+    pub async fn reject_pairing(&self, device_id: &str) -> Result<bool, DaemonClientError> {
+        let proxy = self.proxy().await?;
+        Ok(proxy.reject_pairing(device_id).await?)
     }
 
     /// Request pairing
